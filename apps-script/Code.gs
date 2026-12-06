@@ -848,9 +848,14 @@ Output rules:
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     resp = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
       method:'POST',
-      headers:{ 'Content-Type':'application/json', 'x-api-key':CONFIG.ANTHROPIC_API_KEY, 'anthropic-version':'2023-06-01' },
+      headers:{ 'Content-Type':'application/json', 'x-api-key':CONFIG.ANTHROPIC_API_KEY, 'anthropic-version':'2023-06-01',
+                'anthropic-beta':'server-side-fallback-2026-07-01' },
       payload: JSON.stringify({
-        model:'claude-sonnet-4-5', max_tokens:1200,
+        // claude-sonnet-4-5 was retired 2026-11-30. Thinking is always on for this model,
+        // so max_tokens leaves room for reasoning plus the JSON answer.
+        model:'claude-opus-5-5', max_tokens:16000,
+        output_config:{ effort:'medium' },
+        fallbacks:'default',
         messages:[{ role:'user', content:[
           { type:'image', source:{ type:'base64', media_type:mediaType||'image/jpeg', data:imageBase64 } },
           { type:'text', text:prompt }
@@ -879,6 +884,8 @@ Output rules:
 
   if (resp.getResponseCode() !== 200) throw new Error(lastError);
   const data = JSON.parse(resp.getContentText());
+  if (data.stop_reason === 'refusal') throw new Error('AI declined to read this image — try another photo.');
+  if (data.stop_reason === 'max_tokens') throw new Error('AI response was cut off — please try again.');
   const raw = data.content.map(b=>b.text||'').join('').trim().replace(/```json|```/g,'').trim();
   const parsed = JSON.parse(raw);
   const rosterMap = getRosterMap(ss);
