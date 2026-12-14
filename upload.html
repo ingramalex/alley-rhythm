@@ -100,6 +100,10 @@ header{background:var(--deep);border-bottom:3px solid var(--neon-g2);box-shadow:
 .s-tiles{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-left:auto;align-self:flex-start;}
 .s-tile{background:var(--void);border:2px solid var(--rail2);border-radius:3px;padding:4px 8px;font-family:'Orbitron',sans-serif;font-size:13px;font-weight:700;color:var(--text2);}
 .s-tile.lit{border-color:var(--neon-g2);color:var(--neon-g);background:rgba(57,255,20,.06);text-shadow:0 0 6px var(--neon-g);}
+.s-inp{width:58px;text-align:center;cursor:text;-moz-appearance:textfield;}
+.s-inp::-webkit-outer-spin-button,.s-inp::-webkit-inner-spin-button{-webkit-appearance:none;margin:0;}
+.s-inp:focus{outline:none;border-color:var(--neon-c);color:var(--text);}
+.s-inp.edited{border-color:var(--neon-c);color:var(--neon-c);}
 .s-tile.ser{border-color:var(--neon-p2);color:var(--neon-p);background:rgba(255,0,255,.06);font-size:15px;}
 .save-row{display:flex;gap:10px;margin-top:22px;flex-wrap:wrap;}
 .recent-item{background:var(--panel);border:2px solid var(--rail);border-radius:var(--r);padding:12px 14px;margin-bottom:8px;box-shadow:3px 3px 0 rgba(0,0,0,.4);}
@@ -760,7 +764,7 @@ function renderBowlers(analysis){
     </div>` : ''}
     <div style="font-family:'Exo 2',sans-serif;font-size:12px;color:var(--text2);margin-bottom:12px;line-height:1.6;">
       Review all names. If the screen cut off a name (e.g. <strong style="color:var(--neon-c);">WAYN</strong> → correct to 
-      <strong style="color:var(--neon-c);">Wayne</strong>), update it below.
+      <strong style="color:var(--neon-c);">Wayne</strong>), update it below. Tap any score to fix it if the AI misread it.
     </div>`;
 
   (analysis.bowlers||[]).forEach((b,i)=>{
@@ -779,7 +783,7 @@ function renderBowlers(analysis){
     const hdcp    = b.handicapScore;
     const scoreDisplay = isBlind
       ? `<span class="s-tile" style="background:#2a1a00;border-color:orange;color:orange;">BLIND</span>`
-      : `<span class="s-tile ${scratch>=200?'lit':''}">${scratch}</span>${hdcp ? `<span class="s-tile" style="background:#0a1a0a;border-color:var(--neon-g2);color:var(--neon-g);font-size:11px;">+${hdcp-scratch}hdcp</span>` : ''}`;
+      : scoreInputs(b,i,scratch) + `${hdcp ? `<span class="s-tile" style="background:#0a1a0a;border-color:var(--neon-g2);color:var(--neon-g);font-size:11px;">+${hdcp-scratch}hdcp</span>` : ''}`;
 
     const editSection=needsEdit&&!isBlind?`
       <div class="name-edit-section">
@@ -814,6 +818,44 @@ function renderBowlers(analysis){
   bz.innerHTML=html;
 }
 
+// Score tiles are inputs so a misread score can be corrected before saving.
+function scoreInputs(b,i,scratch){
+  const games=b.games||[];
+  const vals=games.length>=2?games:[scratch];
+  return vals.map((v,g)=>`<input class="s-tile s-inp ${v>=200?'lit':''}" id="sc_${i}_${g}" type="number"
+    inputmode="numeric" min="0" max="300" value="${v||0}" data-orig="${v||0}"
+    title="Tap to fix if the AI misread this score" aria-label="Game ${g+1} score"
+    oninput="this.classList.toggle('edited',this.value!==this.dataset.orig);this.classList.toggle('lit',+this.value>=200)">`).join('');
+}
+
+// Reads any edited score inputs back into the bowler. Returns an error string if a score is invalid.
+function applyScoreEdits(b,i){
+  if(b.isBlind)return '';
+  const games=b.games||[];
+  const n=games.length>=2?games.length:1;
+  const vals=[];
+  for(let g=0;g<n;g++){
+    const el=document.getElementById(`sc_${i}_${g}`);
+    if(!el)return '';
+    const v=Number(el.value);
+    if(el.value===''||!Number.isInteger(v)||v<0||v>300)return `Score "${el.value}" isn't valid (0–300).`;
+    vals.push(v);
+  }
+  const changed=vals.some((v,g)=>String(v)!==document.getElementById(`sc_${i}_${g}`).dataset.orig);
+  if(!changed)return '';
+  if(n>=2){
+    b.games=vals;
+  }else{
+    const old=b.scratchScore!=null?b.scratchScore:(games[0]||0);
+    if(b.handicapScore)b.handicapScore=vals[0]+(b.handicapScore-old);
+    b.scratchScore=vals[0];
+    b.games=[vals[0],...games.slice(1)];
+  }
+  b.series=vals.reduce((a,c)=>a+c,0);
+  b.scoreEdited=true;
+  return '';
+}
+
 function previewName(i,val){
   const el=document.getElementById('bname_'+i);
   const av=document.getElementById('bav_'+i);
@@ -832,6 +874,12 @@ async function saveSession(){
     const inp=document.getElementById(`nn_${i}`);
     if(inp&&inp.value.trim())b.confirmedName=inp.value.trim();
   });
+
+  // Collect corrected scores
+  for(const [i,b] of (pendingSession.bowlers||[]).entries()){
+    const err=applyScoreEdits(b,i);
+    if(err){showToast(err,true);btn.disabled=false;btn.textContent='✓ SAVE SESSION';return;}
+  }
 
   // Collect location
   const locationInput = document.getElementById('locationInput');
